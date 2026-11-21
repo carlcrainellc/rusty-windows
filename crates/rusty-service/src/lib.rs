@@ -3,6 +3,7 @@
 
 pub mod access;
 pub mod config;
+pub mod guard;
 pub mod policy;
 pub mod process;
 pub mod runner;
