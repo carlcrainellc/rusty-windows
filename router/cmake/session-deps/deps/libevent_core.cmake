@@ -1,13 +1,23 @@
-set(LIBEVENT_VERSION 2.1.12-stable)
+set(LIBEVENT_VERSION 2.1.13-stable)
 set(LIBEVENT_MIRROR https://github.com/libevent/libevent/releases/download/release-${LIBEVENT_VERSION})
 set(LIBEVENT_SOURCE libevent-${LIBEVENT_VERSION}.tar.gz)
-set(LIBEVENT_HASH SHA512=88d8944cd75cbe78bc4e56a6741ca67c017a3686d5349100f1c74f8a68ac0b6410ce64dff160be4a4ba0696ee29540dfed59aaf3c9a02f0c164b00307fcfe84f)
+set(LIBEVENT_HASH SHA512=5c7a1b9f48087258f49653ecb4ce24d7015a9ef4015ad6ffa910a101d5bd37c657c26fc948eaae30c4abeb54d1cda33290878161bd73bb50e4e85f7dc667c36d)
 
 
 # libevent doesn't like --host=arm64-whatever, but is okay with aarch64-whatever
 set(libevent_build_host "${sessiondeps_cross_host}")
 if(libevent_build_host MATCHES "(.*--host=)arm64-(.*)")
     set(libevent_build_host "${CMAKE_MATCH_1}aarch64-${CMAKE_MATCH_2}")
+endif()
+
+# Apple's 27 SDKs declare pipe2 as available from iOS/macOS 27 only. Configure's link test cannot
+# see availability, so it finds pipe2 and libevent then calls it unconditionally: with any older
+# deployment target the symbol is weakly linked and null below 27, and the first event loop crashes
+# at a call through a null pointer. The pipe() and fcntl() fallback costs nothing, so pipe2 is
+# never used on Apple platforms.
+set(libevent_configure_vars)
+if(APPLE)
+    list(APPEND libevent_configure_vars ac_cv_func_pipe2=no)
 endif()
 
 set(lib_pthreads ${SESSIONDEPS_DESTDIR}/lib/libevent_pthreads.a)
@@ -17,14 +27,15 @@ endif()
 
 sessiondep_build_external(libevent
     CONFIGURE_COMMAND ./configure ${libevent_build_host} --prefix=${SESSIONDEPS_DESTDIR}
-    --enable-static --disable-shared
+    --enable-static --disable-shared --with-pic
     --disable-openssl --disable-libevent-regress --disable-samples
-    "CPPFLAGS=-I${SESSIONDEPS_DESTDIR}/include" "LDFLAGS=-L${SESSIONDEPS_DESTDIR}/lib${sessiondeps_apple_ldflags_arch}"
+    "CPPFLAGS=-I${SESSIONDEPS_DESTDIR}/include" "LDFLAGS=${sessiondeps_ldflags}"
     "CC=${sessiondeps_cc}"
     "CXX=${sessiondeps_cxx}"
     "CFLAGS=${sessiondeps_CFLAGS}"
     "CXXFLAGS=${sessiondeps_CXXFLAGS}"
     ${sessiondeps_cross_rc}
+    ${libevent_configure_vars}
     BUILD_BYPRODUCTS
     ${SESSIONDEPS_DESTDIR}/lib/libevent_core.a
     ${lib_pthreads}

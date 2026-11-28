@@ -1,7 +1,7 @@
-set(LIBNGTCP2_VERSION 1.15.0)
+set(LIBNGTCP2_VERSION 1.26.0)
 set(LIBNGTCP2_MIRROR https://github.com/ngtcp2/ngtcp2/releases/download/v${LIBNGTCP2_VERSION})
 set(LIBNGTCP2_SOURCE ngtcp2-${LIBNGTCP2_VERSION}.tar.xz)
-set(LIBNGTCP2_HASH SHA512=8d621f49561f80242ec1737ac9706adf7525c17e268f84dbb05c21fd9346921d458d8e64eebad50e4c04d4059aecb5c00245f7fde41781a31fe7da9634b1b222)
+set(LIBNGTCP2_HASH SHA512=3f4ecf8720d3b43034b120111e804e453044d159fe1a69134a599260be80f6c600810679b2d285c271321e9e88b3ce127c6793d5c142a746278038d807208bbf)
 
 
 session_dep(gnutls 3.7.2)
@@ -12,8 +12,10 @@ sessiondep_build_external(libngtcp2
     --enable-lib-only --disable-shared --enable-static
     --with-gnutls --without-openssl --without-boringssl --without-picotls --without-wolfssl
     --without-libbrotlienc --without-libbrotlidec --without-libev --without-libnghttp3
-    "PKG_CONFIG_LIBDIR=${SESSIONDEPS_DESTDIR}/lib/pkgconfig" "PKG_CONFIG=pkg-config"
-    "CPPFLAGS=-I${SESSIONDEPS_DESTDIR}/include" "LDFLAGS=-L${SESSIONDEPS_DESTDIR}/lib${sessiondeps_apple_ldflags_arch}"
+    # A static ngtcp2 is needed wherever the system's is too old, which can perfectly well be on a
+    # system gnutls, so configure has to see the system .pc files as well as ours.
+    ${sessiondeps_pkg_config_env}
+    "CPPFLAGS=-I${SESSIONDEPS_DESTDIR}/include" "LDFLAGS=${sessiondeps_ldflags}"
     "CC=${sessiondeps_cc}" "CXX=${sessiondeps_cxx}"
     "CFLAGS=${sessiondeps_CFLAGS}" "CXXFLAGS=${sessiondeps_CXXFLAGS}"
     ${sessiondeps_cross_rc}

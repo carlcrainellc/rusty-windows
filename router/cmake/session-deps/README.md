@@ -22,7 +22,7 @@ dependencies of the many Session subprojects.
     # the subdirectory to add if the system lib is not found; and the fourth (and beyond, if given)
     # is the name of the target that session::${pkg} should point at if the subdirectory approach is
     # taken.
-    session_dep_or_submodule(CLI11 2.2.0 path/to/cli11 CLI11::CLI11)
+    sessiondep_or_submodule(CLI11 2.2.0 path/to/cli11 CLI11::CLI11)
 
 The first example above will attempt to find ngtcp2 via system library (at least version 1.5.0), and
 if not found will fall back to a static build.  The second example loads attempts to load CLI11 via
@@ -36,7 +36,7 @@ target.
 
 This is the "all static" master switch: if set to true (e.g. via `-DBUILD_STATIC_DEPS=ON` or
 `set(BUILD_STATIC_DEPS ON CACHE BOOL "")`) then all `session_dep(...)` calls build static
-dependencies and ignore anything on the system, and all `session_dep_or_submodule(...)` calls
+dependencies and ignore anything on the system, and all `sessiondep_or_submodule(...)` calls
 similarly force the submodule to be used (as if `DEPS_FORCE_SUBMODULE=ON` was set).
 
 ### `BUILD_STATIC_${pkg}=ON`
@@ -49,21 +49,35 @@ used.  This option has no effect when the global `SESSIONDEPS_STATIC` option is 
 
 Enabled or disable LTO for static dependency builds, where supported.
 
+### `SESSIONDEPS_ALLOW_NO_NASM=OFF/ON`
+
+Building libjpeg-turbo or dav1d for an x86 target needs `nasm` for their hand-written assembly, and
+configuring fails without it.  Turning this on builds them without it instead, with a warning: they
+work, but JPEG and AVIF decoding is several times slower, so never use it for a build that ships.
+Other architectures never need nasm, and nor does a project that builds neither library.
+
+### `LIBHEIF_WITH_LIBDE265=OFF/ON`
+
+Off by default, so a static libheif decodes AVIF (AV1) but not HEIC (HEVC).  HEVC is covered by
+actively licensed patents, so this is only for people building for their own use: **never enable it
+for a build that is distributed.**  It has no effect on a system libheif, whose codec support is
+whatever the system package provides.
+
 ### `DEPS_FORCE_SUBMODULE=ON`
 
-This flag forces all `session_dep_or_submodule` calls to take the submodule route, bypassing the
+This flag forces all `sessiondep_or_submodule` calls to take the submodule route, bypassing the
 detection of system libraries.  Note that this behaviour is also enabled by `BUILD_STATIC_DEPS=ON`.
 
 ### `DEPS_FORCE_${pkg}_SUBMODULE=ON`
 
-This flag overrides `session_dep_or_submodule` for just a single package to force that package to
+This flag overrides `sessiondep_or_submodule` for just a single package to force that package to
 ignore system libs and use a submodule.
 
 ### `LOCAL_MIRROR`
 
 This can be set to a mirror to check first for downloads, with fallback to the upstream download
 URL, when download static sources.  For instance, CI jobs for Session projects typically set this to
-https://oxen.rocks/deps/.  (Note that source files are hashed and verified, so use of a local mirror
+https://builds.session.codes/deps/.  (Note that source files are hashed and verified, so use of a local mirror
 does not allow modified source packages).
 
 ### `SUBMODULE_CHECK`
@@ -103,7 +117,7 @@ missing.  For example:
 will create sessiondep::libngtcp2 and sessiondep::libngtcp2_crypto_gnutls targets, either both
 loaded from the system, or both coming from a static dep build.
 
-## `session_dep_or_submodule(...)`
+## `sessiondep_or_submodule(...)`
 
 This is similar to `session_dep` in that it first attempts to load a system library, but if it fails
 then instead of using a repo build scripts it instead adds a given submodule path (relative to where
@@ -142,14 +156,46 @@ to date.
 
 Static package builds go into deps/PKG.cmake, where PKG is the pkg-config name, and generally should
 make use of deps/StaticBuild.cmake as much as possible for compiler flags and settings, by calling
-the sessiondep_build_external_target() and sessiondep_add_static_target() functions.
+the `sessiondep_build_external()` and `sessiondep_static_target()` functions.
 
 The individual `deps/PKG.cmake` should never be included directly, but only through the
 `session_dep()` function.  Various deps themselves make use of `session_dep()` for sub-dependencies
 and require it to exist when they are invoked.
+
+Important: remember to bump the `session_deps_version` in Deps.cmake when committing a new package
+or fix: when session-deps is loaded from multiple projects in the same build, deps are loaded from
+the instance with the highest version!
 
 More advanced builds may need to do things differently than what the StaticBuild functions allow: if
 so the build is expected to create a `sessiondep_ext_PKG` cmake target carrying the library
 dependencies, include directories, and so on.  This target will be aliased to the sessiondep::PKG
 target when doing a static build.  It is acceptable for that target to be an interface library (e.g.
 to link to multiple sub-targets).
+
+## Rejecting unsuitable system packages
+
+Sometimes a system package is present and new enough and still cannot be used, for reasons its
+version does not express: typically something about what it was built against.  A `check/PKG.cmake`
+file, if one exists, is included immediately after `session_dep()` finds a system PKG and gets a
+say.  Setting `sessiondep_reject_system` to a short reason rejects it, which falls back to the
+static build exactly as not having found it would:
+
+    # check/libfoo.cmake
+    if(<some test that says the system libfoo won't do>)
+        set(sessiondep_reject_system "was built without widget support")
+    endif()
+
+producing, at configure time:
+
+    -- Found libfoo 1.2.3 but it was built without widget support; falling back to static build
+
+Note that this is for packages that are genuinely unusable, not merely not preferred: rejecting one
+means building it instead, so a check that is too eager costs everyone build time.  The reason
+string is shown to whoever is building, so it should say what is wrong in a way that suggests what
+to install instead.
+
+`check/libcurl.cmake` is the worked example: a system libcurl that brings in an ngtcp2 crypto
+backend other than the gnutls one cannot coexist with liboxenquic in the same process, because
+ngtcp2's backends all export the same symbols, so whichever the loader reaches first is used by
+both.  A libcurl built against a different TLS library but with no HTTP/3 at all is fine, which is
+why that check tests for the ngtcp2 backend rather than for the TLS library.

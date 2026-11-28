@@ -1,7 +1,7 @@
-set(LIBTASN1_VERSION 4.20.0)
+set(LIBTASN1_VERSION 4.21.0)
 set(LIBTASN1_MIRROR https://mirrors.kernel.org/gnu/libtasn1)
 set(LIBTASN1_SOURCE libtasn1-${LIBTASN1_VERSION}.tar.gz)
-set(LIBTASN1_HASH SHA512=0c0660085f5e80537aa3d65197967029be6cc5e27d7029789713902989c1694fdb49421ae0415b79b953e11893bb4bdaada85f7aff847dd0bb4075c91887e7b4)
+set(LIBTASN1_HASH SHA512=6a581c4c072b168bf29a0dec7e59a9329a798e392b7d1033791d0e3166a5d1164e2a7065373a84018d500a01563657900c318b1fd437c227c3174b754f9998d3)
 
 
 
@@ -16,7 +16,7 @@ sessiondep_build_external(libtasn1
         "CC=${sessiondeps_cc}" "CXX=${sessiondeps_cxx}"
         "CFLAGS=${sessiondeps_CFLAGS}${libtasn_extra_cflags}"
         "CXXFLAGS=${sessiondeps_CXXFLAGS}${libtasn_extra_cflags}"
-        "CPPFLAGS=-I${SESSIONDEPS_DESTDIR}/include" "LDFLAGS=-L${SESSIONDEPS_DESTDIR}/lib${sessiondeps_apple_ldflags_arch}"
+        "CPPFLAGS=-I${SESSIONDEPS_DESTDIR}/include" "LDFLAGS=${sessiondeps_ldflags}"
         ${sessiondeps_cross_rc}
     BUILD_BYPRODUCTS ${SESSIONDEPS_DESTDIR}/lib/libtasn1.a ${SESSIONDEPS_DESTDIR}/include/libtasn1.h)
 

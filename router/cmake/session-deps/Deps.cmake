@@ -9,7 +9,7 @@ include_guard(GLOBAL)
 # If different versions of this script gets loaded from different places we want to defer to the
 # functions set in the most recent version as it may have fixes or new deps in it that an older
 # version is missing, and so we let later versions overwrite the functions of earlier versions.
-set(session_deps_version 1.4)
+set(session_deps_version 1.41)
 
 get_property(_sdep_loaded_version GLOBAL PROPERTY _sdep_loaded_version)
 
@@ -122,6 +122,18 @@ function(session_dep libname minver)
             string(MAKE_C_IDENTIFIER "sessiondep_${n}_${minver}" DEP)
             pkg_check_modules(${DEP} IMPORTED_TARGET GLOBAL ${n}>=${minver})
             if(${DEP}_FOUND)
+                # Being present and new enough is not always sufficient: a system package can be
+                # unusable because of what it was built against, which its version does not show.
+                # check/<name>.cmake, if it exists, gets a say, and setting sessiondep_reject_system
+                # to a reason rejects it exactly as not finding it would.
+                set(sessiondep_reject_system)
+                include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/check/${n}.cmake" OPTIONAL)
+                if(sessiondep_reject_system)
+                    set(build_static TRUE)
+                    message(STATUS "Found ${n} ${${DEP}_VERSION} but it ${sessiondep_reject_system}; falling back to static build")
+                    break()
+                endif()
+
                 message(STATUS "Found ${n} ${${DEP}_VERSION} (>= required ${minver})")
                 list(APPEND link_to PkgConfig::${DEP})
                 if("${dep_ver}" STREQUAL "")
@@ -172,7 +184,7 @@ function(session_dep libname minver)
 endfunction()
 
 
-option(DEPS_FORCE_SUBMODULE "For building all submodule dependencies instead of looking for system libraries" OFF)
+option(DEPS_FORCE_SUBMODULE "Force building all submodule dependencies instead of looking for system libraries" OFF)
 
 # This function checks for a system dependency and if found, links to it.  If not found, the given
 # submodule is added.
@@ -237,21 +249,36 @@ function(check_submodule relative_path)
         set(arg_WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
 
-    file(RELATIVE_PATH display_path "${PROJECT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/${relative_path}")
-    execute_process(COMMAND git rev-parse "HEAD" WORKING_DIRECTORY "${arg_WORKING_DIRECTORY}/${relative_path}" OUTPUT_VARIABLE localHead)
-    execute_process(COMMAND git rev-parse "HEAD:./${relative_path}" WORKING_DIRECTORY "${arg_WORKING_DIRECTORY}" OUTPUT_VARIABLE checkedHead)
-    string(COMPARE EQUAL "${localHead}" "${checkedHead}" upToDate)
+    file(RELATIVE_PATH display_path "${PROJECT_SOURCE_DIR}" "${arg_WORKING_DIRECTORY}/${relative_path}")
+    execute_process(COMMAND git rev-parse "HEAD"
+        WORKING_DIRECTORY "${arg_WORKING_DIRECTORY}/${relative_path}"
+        OUTPUT_VARIABLE localHead RESULT_VARIABLE local_result ERROR_QUIET)
+    execute_process(COMMAND git rev-parse "HEAD:./${relative_path}"
+        WORKING_DIRECTORY "${arg_WORKING_DIRECTORY}"
+        OUTPUT_VARIABLE checkedHead RESULT_VARIABLE checked_result ERROR_QUIET)
+
+    # A git call that fails leaves its output variable empty, and two empty strings compare equal,
+    # so without checking the result an uncheckable submodule reports as up-to-date.
+    if(local_result EQUAL 0 AND checked_result EQUAL 0)
+        string(COMPARE EQUAL "${localHead}" "${checkedHead}" upToDate)
+        set(problem "is not up-to-date (${localHead} ${checkedHead})")
+    else()
+        set(upToDate FALSE)
+        set(problem "could not be checked; is it initialized?")
+    endif()
+
     if (upToDate)
         message(STATUS "Submodule '${display_path}' is up-to-date")
     elseif(SUBMODULE_CHECK)
-        message(FATAL_ERROR "Submodule '${display_path}' is not up-to-date (${localHead} ${checkedHead}). Please update with\ngit submodule update --init --recursive\nor run cmake with -DSUBMODULE_CHECK=OFF")
+        message(FATAL_ERROR "Submodule '${display_path}' ${problem}. Please update with\ngit submodule update --init --recursive\nor run cmake with -DSUBMODULE_CHECK=OFF")
     else()
-        message(WARNING "Submodule '${display_path}' is not up-to-date")
+        message(WARNING "Submodule '${display_path}' ${problem}")
     endif()
 
-    # Extra arguments check nested submodules
+    # Extra arguments check nested submodules; the working directory has to stay absolute, as the
+    # default does, because execute_process resolves a relative one against the build directory.
     foreach(submod IN LISTS arg_UNPARSED_ARGUMENTS)
-        check_submodule("${submod}" WORKING_DIRECTORY "${relative_path}")
+        check_submodule("${submod}" WORKING_DIRECTORY "${arg_WORKING_DIRECTORY}/${relative_path}")
     endforeach()
 endfunction ()
 
