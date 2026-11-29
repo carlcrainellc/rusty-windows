@@ -29,7 +29,17 @@ namespace srouter
 
     bool Context::is_running() const { return running.load(); }
 
-    void Context::wait() { lifetime_waiter.get(); }
+    void Context::wait()
+    {
+        // The router can stop without going through Context::stop(): the `halt` RPC calls
+        // Router::stop() directly, which leaves `running` set.  The daemon then waits here once and
+        // ~Context waits again; a std::future can only be taken once, so that second get() threw
+        // std::future_error ("No associated state") inside the destructor and std::terminate aborted
+        // the process on every RPC halt.  Take the result only once, and record that we're stopped.
+        if (lifetime_waiter.valid())
+            lifetime_waiter.get();
+        running = false;
+    }
 
     void Context::start(Config conf, std::shared_ptr<oxen::quic::Loop> loop)
     {
