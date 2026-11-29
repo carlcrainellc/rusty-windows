@@ -21,6 +21,9 @@
 #include <stdexcept>
 #include <thread>
 
+#if defined(_WIN32) && defined(SROUTER_SHUTDOWN_DIAG)
+#include "win32_shutdown_diag.hpp"
+#endif
 #ifdef _WIN32
 #include "win32/service_manager.hpp"
 #else
