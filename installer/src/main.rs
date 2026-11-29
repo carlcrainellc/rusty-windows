@@ -91,6 +91,22 @@ fn key_acl_args() -> [&'static str; 4] {
     ]
 }
 
+/// Windows keeps an exe locked for a few seconds after its process dies (the router's crash report on stop, a virus scan),
+/// so a write straight after stopping the service can fail with "sharing violation" (32) or "user-mapped section" (1224).
+/// Try again for up to 30 s before giving up.
+fn write_when_free(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::write(path, data) {
+            Err(e) if tries < 30 && matches!(e.raw_os_error(), Some(32) | Some(1224)) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// The service runs as LocalSystem and everyday users may start and stop it (see
 /// rusty-service grant-user-control). That is only safe if they can't replace the program files,
 /// so the install folder is writable by SYSTEM and administrators only; everyone else reads and runs.
@@ -320,7 +336,7 @@ fn run() -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
     lock_down_dir(&dir).map_err(&rollback)?;
     for (name, data) in FILES {
-        std::fs::write(dir.join(name), data).map_err(|e| {
+        write_when_free(&dir.join(name), data).map_err(|e| {
             rollback(format!(
                 "can't write {name}: {e}. Close anything using {} and start this setup again.",
                 dir.display()
