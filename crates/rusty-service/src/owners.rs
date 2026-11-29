@@ -4,7 +4,8 @@
 //! The list lives in `service-users.txt` next to the program, in the install folder that only
 //! administrators can change. Setup adds the account signed in to the Windows session it runs
 //! in, so with an over-the-shoulder UAC prompt (an admin's password typed for an everyday user)
-//! it's the everyday user who gets the Restart button, not the admin. Updates keep the list.
+//! it's the everyday user who gets the Restart button, not the admin. Updates keep the list
+//! as it is and add nobody; an administrator adds more with `grant-user-control --user NAME`.
 
 use std::path::Path;
 

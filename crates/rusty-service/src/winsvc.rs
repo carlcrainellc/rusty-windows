@@ -92,8 +92,9 @@ pub fn install(config: &Path) -> Result<(), String> {
 }
 
 /// Lets the person who installed Rusty (the accounts in `service-users.txt`) start, stop and
-/// query RustySessionRouter, and nobody else besides administrators and SYSTEM. Adds the
-/// signed-in user (or `extra`, an account name) to the list first. Safe to run again; setup runs
+/// query RustySessionRouter, and nobody else besides administrators and SYSTEM. On the first
+/// install the list is empty and the signed-in user is added; `extra` (an account name) adds
+/// another. Safe to run again; setup runs
 /// it on updates too, so installs from before (which let every interactive user in) get it.
 pub fn grant_user_control(extra: Option<&str>) -> Result<(), String> {
     use crate::owners;
@@ -113,16 +114,14 @@ pub fn grant_user_control(extra: Option<&str>) -> Result<(), String> {
                 return Err(format!("{name} isn't a single everyday account"));
             }
         }
-        None => {
-            if let Some(u) = owners::session_user() {
+        // Only the first install picks someone; updates keep the list as it is, so whoever runs
+        // an update (or happens to be at the console then) isn't silently added.
+        None if list.is_empty() => {
+            if let Some(u) = owners::session_user().or_else(|| owners::current_user().ok()) {
                 owners::add(&mut list, u);
-            } else if list.is_empty() {
-                // No signed-in person to pick (a remote install): the account running setup.
-                if let Ok(u) = owners::current_user() {
-                    owners::add(&mut list, u);
-                }
             }
         }
+        None => {}
     }
     if list != before {
         std::fs::write(&path, owners::format(&list)).map_err(|e| {
