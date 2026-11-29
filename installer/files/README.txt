@@ -38,11 +38,18 @@ files and keeps client.key.
 
 Things to know
 --------------
-- Turn off other VPNs first. rusty-ctl warns if one has a default route.
-- With an exit mapped, IPv6 is turned off on all adapters; it comes back on
-  unmap, stop, or after a crash.
-- If you map a full-tunnel exit and it isn't connected yet, websites won't
-  load by name. Unmap it, or stop the service, and they work again.
+- Turn off other VPNs first. rusty-ctl map refuses while another VPN carries
+  your traffic (".\rusty-ctl.exe preflight" runs the same check).
+- map waits up to 45 s for the session to the exit before routing anything
+  through it, and gives up (changing nothing) if the exit doesn't answer.
+- The service unmaps an exit that doesn't come up within 90 s, one that stops
+  answering for 30 s, and any exit while another VPN takes over the traffic.
+- With an exit mapped, IPv6 is turned off on all adapters except sr-tun0; it
+  comes back on unmap, stop, or after a crash.
+- If something maps a full-tunnel exit without waiting (--wait 0, or another
+  program) and it isn't connected yet, websites won't load by name.
+  "rusty-ctl status" says "exit routes: blocked"; unmap it, or stop the
+  service, and they work again.
 - ".\rusty-ctl.exe restart" is the quick fix when the router seems stuck. It
   unmaps any exit (the stop puts your DNS and routes back); map it again after.
 - ".\rusty-ctl.exe stop" (or "sc.exe stop RustySessionRouter") stops the
