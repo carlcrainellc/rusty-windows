@@ -85,17 +85,56 @@ pub fn install(config: &Path) -> Result<(), String> {
         let _ = remove(&mgr, NAME, false);
         return Err(create_error(RESTORE_NAME, e));
     }
-    grant_user_control()?;
+    grant_user_control(None)?;
     println!("installed {NAME} (manual start). Start it with: sc start {NAME}");
     println!("installed {RESTORE_NAME} (runs at boot, puts the network back if needed)");
     Ok(())
 }
 
-/// Lets everyday users start, stop and query RustySessionRouter (and nothing else about it).
-/// Safe to run again; setup runs it on updates too, so installs from before get it.
-pub fn grant_user_control() -> Result<(), String> {
+/// Lets the person who installed Rusty (the accounts in `service-users.txt`) start, stop and
+/// query RustySessionRouter, and nobody else besides administrators and SYSTEM. Adds the
+/// signed-in user (or `extra`, an account name) to the list first. Safe to run again; setup runs
+/// it on updates too, so installs from before (which let every interactive user in) get it.
+pub fn grant_user_control(extra: Option<&str>) -> Result<(), String> {
+    use crate::owners;
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .ok_or("can't tell which folder rusty-service.exe is in")?;
+    let path = dir.join(owners::FILE);
+    let mut list = owners::load(&path)?;
+    let before = list.clone();
+    match extra {
+        Some(name) => {
+            let e = owners::lookup_name(name)?;
+            if !owners::add(&mut list, e.clone())
+                && !before.iter().any(|b| b.sid == e.sid.to_ascii_uppercase())
+            {
+                return Err(format!("{name} isn't a single everyday account"));
+            }
+        }
+        None => {
+            if let Some(u) = owners::session_user() {
+                owners::add(&mut list, u);
+            } else if list.is_empty() {
+                // No signed-in person to pick (a remote install): the account running setup.
+                if let Ok(u) = owners::current_user() {
+                    owners::add(&mut list, u);
+                }
+            }
+        }
+    }
+    if list != before {
+        std::fs::write(&path, owners::format(&list)).map_err(|e| {
+            format!(
+                "can't save {} ({e}); run this as an administrator",
+                path.display()
+            )
+        })?;
+    }
+    let sids: Vec<String> = list.iter().map(|e| e.sid.clone()).collect();
     let out = std::process::Command::new("sc.exe")
-        .args(crate::access::sdset_args())
+        .args(crate::access::sdset_args(&sids))
         .output()
         .map_err(|e| format!("couldn't run sc.exe to set who may restart {NAME}: {e}"))?;
     if !out.status.success() {
@@ -104,6 +143,20 @@ pub fn grant_user_control() -> Result<(), String> {
             String::from_utf8_lossy(&out.stdout).trim(),
             String::from_utf8_lossy(&out.stderr).trim()
         ));
+    }
+    if list.is_empty() {
+        println!("only administrators may start or stop {NAME}");
+    }
+    for e in &list {
+        let n = if e.name.is_empty() {
+            owners::name_of(&e.sid).unwrap_or_default()
+        } else {
+            e.name.clone()
+        };
+        println!(
+            "may start, stop and restart {NAME} without admin rights: {n} ({})",
+            e.sid
+        );
     }
     Ok(())
 }

@@ -16,10 +16,15 @@ Use it (admin PowerShell)
    .\rusty-ctl.exe stop         (stops the service)
    .\rusty-ctl.exe restart      (stop, start, wait until the router answers)
 
-Everyday (non-admin) users can run  rusty-ctl.exe status|stop|restart  and
-sc.exe start RustySessionRouter. Setup allows only that: start, stop and
-query this one service. Only administrators can change the service or the
-files in C:\Rusty (the folder is read-only for everyone else).
+The person who installed Rusty can run  rusty-ctl.exe status|stop|restart
+and sc.exe start RustySessionRouter without admin rights. Setup allows only
+that: start, stop and query this one service. Other everyday accounts on
+this PC can't start, stop or even query it. Only administrators can change
+the service or the files in C:\Rusty (the folder is read-only for everyone
+else). The allowed accounts are listed in C:\Rusty\service-users.txt; to
+add one, from an administrator PowerShell:
+   cd C:\Rusty
+   .\rusty-service.exe grant-user-control --user NAME
 
 The router's control port (127.0.0.1:1190) trusts every program on this PC,
 as before: any user here can map or unmap an exit or stop the router through

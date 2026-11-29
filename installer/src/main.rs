@@ -107,7 +107,7 @@ fn write_when_free(path: &Path, data: &[u8]) -> std::io::Result<()> {
     }
 }
 
-/// The service runs as LocalSystem and everyday users may start and stop it (see
+/// The service runs as LocalSystem and the installing user may start and stop it (see
 /// rusty-service grant-user-control). That is only safe if they can't replace the program files,
 /// so the install folder is writable by SYSTEM and administrators only; everyone else reads and runs.
 /// SIDs, not names, so it works on any Windows language.
@@ -134,7 +134,11 @@ fn lockdown_commands(dir: &Path, files: &[&str]) -> Vec<Vec<String>> {
 }
 
 fn lock_down_dir(dir: &Path) -> Result<(), String> {
-    let names: Vec<&str> = FILES.iter().map(|(n, _)| *n).chain(["my-client-address.txt"]).collect();
+    let names: Vec<&str> = FILES
+        .iter()
+        .map(|(n, _)| *n)
+        .chain(["my-client-address.txt", "service-users.txt"])
+        .collect();
     for (i, args) in lockdown_commands(dir, &names).iter().enumerate() {
         let target = args[0].clone();
         match Command::new("icacls").args(args).output() {
@@ -154,8 +158,9 @@ fn lock_down_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Lets everyday users start, stop and query the one service (not change it). Runs the freshly
-/// unpacked rusty-service.exe, so updates from older installs get it too.
+/// Lets the person who installed Rusty start, stop and query the one service (not change it);
+/// other everyday accounts get nothing. Runs the freshly unpacked rusty-service.exe, so updates
+/// from older installs (which let every interactive user in) get it too.
 fn grant_user_control(dir: &Path) -> Result<(), String> {
     let o = Command::new(dir.join("rusty-service.exe"))
         .arg("grant-user-control")
@@ -166,7 +171,7 @@ fn grant_user_control(dir: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "couldn't allow everyday users to restart the router: {}",
+            "couldn't allow this account to restart the router: {}",
             String::from_utf8_lossy(&o.stderr).trim()
         ))
     }
@@ -410,17 +415,28 @@ mod tests {
         for bad in ["S-1-1-0", "S-1-5-11", "*S-1-5-4"] {
             assert!(!first.contains(bad), "must not grant {bad}");
         }
-        assert_eq!(first.matches(":(OI)(CI)F").count(), 2, "full control for exactly SYSTEM and administrators");
+        assert_eq!(
+            first.matches(":(OI)(CI)F").count(),
+            2,
+            "full control for exactly SYSTEM and administrators"
+        );
         assert!(!first.contains("(M)") && !first.contains("(W)"));
     }
 
     #[test]
     fn client_key_keeps_its_own_admins_only_acl() {
         let c = lockdown_commands(Path::new(r"C:\Rusty"), &["a.exe", "client.key"]);
-        assert!(c.iter().all(|a| !a[0].ends_with("client.key")), "client.key must not be reset to the folder ACL");
+        assert!(
+            c.iter().all(|a| !a[0].ends_with("client.key")),
+            "client.key must not be reset to the folder ACL"
+        );
         assert!(c.iter().skip(1).all(|a| a.contains(&"/reset".to_string())));
         let k = key_acl_args().join(" ");
-        assert!(k.contains("/inheritance:r") && k.contains("S-1-5-32-544:F") && k.contains("S-1-5-18:F"));
+        assert!(
+            k.contains("/inheritance:r")
+                && k.contains("S-1-5-32-544:F")
+                && k.contains("S-1-5-18:F")
+        );
         assert!(!k.contains("545"));
     }
 

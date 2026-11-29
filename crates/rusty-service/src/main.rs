@@ -14,7 +14,9 @@ usage:
   rusty-service install [--config FILE]   register the Windows service (manual start)
                                           and the network restore that runs at boot
   rusty-service uninstall                 remove both
-  rusty-service grant-user-control        let everyday users start, stop and query the service
+  rusty-service grant-user-control [--user NAME]
+                                          let the signed-in user (or NAME) start, stop and query
+                                          the service; other everyday accounts can't. Admin only.
                                           (install does this; setup runs it again on updates)
 
 FILE defaults to rusty-service.json next to this program.";
@@ -44,7 +46,11 @@ fn main() -> ExitCode {
         #[cfg(windows)]
         Some("uninstall") => rusty_service::winsvc::uninstall(),
         #[cfg(windows)]
-        Some("grant-user-control") => rusty_service::winsvc::grant_user_control(),
+        Some("grant-user-control") => rusty_service::winsvc::grant_user_control(
+            args.windows(2)
+                .find(|w| w[0] == "--user")
+                .map(|w| w[1].as_str()),
+        ),
         #[cfg(windows)]
         Some("service") => rusty_service::winsvc::dispatch(),
         #[cfg(windows)]
