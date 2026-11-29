@@ -108,6 +108,21 @@ pub fn restart(
     }
 }
 
+/// What to tell the user afterwards. Starting a service that was already stopped isn't a restart,
+/// and nothing was put back because nothing was running.
+pub fn summary(rep: &Report) -> String {
+    let secs = rep.healthy_after.as_secs_f32();
+    if rep.was_running {
+        format!(
+            "RustySessionRouter restarted; the router answered after {secs:.1} s. Network settings were put back at the stop; map an exit again if you had one."
+        )
+    } else {
+        format!(
+            "RustySessionRouter wasn't running, so it was started; the router answered after {secs:.1} s."
+        )
+    }
+}
+
 fn wait_for(
     svc: &mut dyn Svc,
     want: State,
@@ -133,9 +148,9 @@ fn wait_for(
 pub fn denied_hint(os_error: Option<i32>) -> Option<&'static str> {
     match os_error {
         Some(5) => Some(
-            "this account isn't allowed to control the router service. Run this from an \
-             administrator window, or ask an administrator to run the latest rusty-setup.exe \
-             once, which lets everyday users start, stop and restart it",
+            "this account isn't allowed to control the router service. Only administrators and \
+             the account that installed Rusty may. Run this from an administrator window, or ask \
+             an administrator to run: rusty-service.exe grant-user-control --user YOUR-NAME",
         ),
         Some(1060) => Some("the RustySessionRouter service isn't installed; run rusty-setup.exe"),
         _ => None,
@@ -152,8 +167,8 @@ mod tests {
     struct Fake {
         log: Rc<RefCell<Vec<&'static str>>>,
         state: State,
-        stop_takes: u32,   // state() calls spent in StopPending
-        start_takes: u32,  // state() calls spent in StartPending
+        stop_takes: u32,  // state() calls spent in StopPending
+        start_takes: u32, // state() calls spent in StartPending
         counter: u32,
         fail_stop: bool,
         fail_start: bool,
@@ -191,7 +206,11 @@ mod tests {
                 State::StartPending => {
                     self.counter += 1;
                     if self.counter > self.start_takes {
-                        self.state = if self.dies_after_start { State::Stopped } else { State::Running };
+                        self.state = if self.dies_after_start {
+                            State::Stopped
+                        } else {
+                            State::Running
+                        };
                     }
                 }
                 _ => {}
@@ -262,7 +281,11 @@ mod tests {
         f.state = State::Running;
         let e = run(&mut f, 0).unwrap_err();
         assert!(e.contains("still stopping"), "{e}");
-        assert_eq!(*log.borrow(), vec!["stop"], "must not start while the old one is still going");
+        assert_eq!(
+            *log.borrow(),
+            vec!["stop"],
+            "must not start while the old one is still going"
+        );
     }
 
     #[test]
@@ -318,7 +341,14 @@ mod tests {
         let mut sleep = |d: Duration| *t.borrow_mut() += d;
         let mut now = || *t.borrow();
         let mut d = Dies(f, 0);
-        let e = restart(&mut d, &mut healthy, &Limits::default(), &mut sleep, &mut now).unwrap_err();
+        let e = restart(
+            &mut d,
+            &mut healthy,
+            &Limits::default(),
+            &mut sleep,
+            &mut now,
+        )
+        .unwrap_err();
         assert!(e.contains("stopped again"), "{e}");
     }
 
@@ -327,5 +357,24 @@ mod tests {
         assert!(denied_hint(Some(5)).unwrap().contains("administrator"));
         assert!(denied_hint(Some(1060)).unwrap().contains("isn't installed"));
         assert!(denied_hint(Some(2)).is_none());
+    }
+
+    #[test]
+    fn summary_says_restarted_only_when_it_was_running() {
+        let d = Duration::from_millis(1500);
+        let r = summary(&Report {
+            was_running: true,
+            healthy_after: d,
+        });
+        assert!(r.contains("restarted") && r.contains("1.5 s"), "{r}");
+        let s = summary(&Report {
+            was_running: false,
+            healthy_after: d,
+        });
+        assert!(
+            !s.contains("restarted") && s.contains("wasn't running, so it was started"),
+            "{s}"
+        );
+        assert!(!s.contains("put back"), "{s}");
     }
 }

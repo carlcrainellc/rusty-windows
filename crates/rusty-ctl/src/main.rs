@@ -1,5 +1,7 @@
 //! `rusty-ctl`: check on and steer a running Session Router from the command line.
 
+// Only `restart_service` on Windows drives it; elsewhere just its tests do.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod restart;
 
 use clap::{Parser, Subcommand};
@@ -293,7 +295,7 @@ fn stop_service() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// Clean stop, start, and wait for the router to answer on its RPC. Works for an ordinary
-/// user once rusty-setup has run (it lets everyday users start/stop/query this one service).
+/// user who installed Rusty (setup lets that account start/stop/query this one service).
 #[cfg(windows)]
 fn restart_service(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
     let mut svc = scm::open()?;
@@ -315,10 +317,7 @@ fn restart_service(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         &mut std::thread::sleep,
         &mut std::time::Instant::now,
     )?;
-    println!(
-        "RustySessionRouter restarted; the router answered after {:.1} s. Network settings were put back at the stop; map an exit again if you had one.",
-        rep.healthy_after.as_secs_f32()
-    );
+    println!("{}", restart::summary(&rep));
     Ok(())
 }
 
@@ -335,7 +334,7 @@ mod scm {
 
     pub struct Handle(Service);
 
-    /// Only the three rights an everyday user is given: start, stop, query status.
+    /// Only the three rights the installing user is given: start, stop, query status.
     pub fn open() -> Result<Handle, String> {
         let mgr = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
             .map_err(|e| format!("can't open the service manager: {e}"))?;
@@ -378,9 +377,7 @@ mod scm {
             self.0.stop().map(|_| ()).map_err(|e| nice(&e, "stop"))
         }
         fn start(&mut self) -> Result<(), String> {
-            self.0
-                .start::<&str>(&[])
-                .map_err(|e| nice(&e, "start"))
+            self.0.start::<&str>(&[]).map_err(|e| nice(&e, "start"))
         }
     }
 }
