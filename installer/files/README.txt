@@ -18,8 +18,12 @@ Use it (admin PowerShell)
 
 Everyday (non-admin) users can run  rusty-ctl.exe status|stop|restart  and
 sc.exe start RustySessionRouter. Setup allows only that: start, stop and
-query this one service. Only administrators can map exits or change anything
-else. The C:\Rusty folder is read-only for everyone but administrators.
+query this one service. Only administrators can change the service or the
+files in C:\Rusty (the folder is read-only for everyone else).
+
+The router's control port (127.0.0.1:1190) trusts every program on this PC,
+as before: any user here can map or unmap an exit or stop the router through
+it. Don't use Rusty on a PC shared with people you don't trust.
 
 If the exit only lets in known clients, give its operator this PC's address
 from my-client-address.txt. Never share client.key.
