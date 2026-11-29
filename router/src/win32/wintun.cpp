@@ -369,6 +369,11 @@ namespace srouter::win32
 
             void Stop() override
             {
+                // Router::stop() stops the tunnel and ~TunEndpoint stops it again; the second call
+                // would join threads that are already joined (std::system_error) and use the reset
+                // session, so it does nothing.
+                if (!_adapter)
+                    return;
                 // end writing packets
                 _send_queue.disable();
                 _send_thread.join();
