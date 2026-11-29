@@ -24,7 +24,7 @@ use windows_service::service_control_handler::{
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
 
-pub const NAME: &str = "RustySessionRouter";
+pub const NAME: &str = crate::access::SERVICE_NAME;
 const DISPLAY: &str = "Session Router (Rusty)";
 pub const RESTORE_NAME: &str = "RustyNetRestore";
 const RESTORE_DISPLAY: &str = "Session Router (Rusty) network restore at boot";
@@ -85,8 +85,26 @@ pub fn install(config: &Path) -> Result<(), String> {
         let _ = remove(&mgr, NAME, false);
         return Err(create_error(RESTORE_NAME, e));
     }
+    grant_user_control()?;
     println!("installed {NAME} (manual start). Start it with: sc start {NAME}");
     println!("installed {RESTORE_NAME} (runs at boot, puts the network back if needed)");
+    Ok(())
+}
+
+/// Lets everyday users start, stop and query RustySessionRouter (and nothing else about it).
+/// Safe to run again; setup runs it on updates too, so installs from before get it.
+pub fn grant_user_control() -> Result<(), String> {
+    let out = std::process::Command::new("sc.exe")
+        .args(crate::access::sdset_args())
+        .output()
+        .map_err(|e| format!("couldn't run sc.exe to set who may restart {NAME}: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "couldn't set who may restart {NAME}: {}{}",
+            String::from_utf8_lossy(&out.stdout).trim(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
     Ok(())
 }
 

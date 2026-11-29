@@ -14,6 +14,12 @@ Use it (admin PowerShell)
    .\rusty-ctl.exe exits        (wait for "session to exit: live")
    .\rusty-ctl.exe unmap <exit>.sesh
    .\rusty-ctl.exe stop         (stops the service)
+   .\rusty-ctl.exe restart      (stop, start, wait until the router answers)
+
+Everyday (non-admin) users can run  rusty-ctl.exe status|stop|restart  and
+sc.exe start RustySessionRouter. Setup allows only that: start, stop and
+query this one service. Only administrators can map exits or change anything
+else. The C:\Rusty folder is read-only for everyone but administrators.
 
 If the exit only lets in known clients, give its operator this PC's address
 from my-client-address.txt. Never share client.key.
@@ -28,6 +34,8 @@ Things to know
   unmap, stop, or after a crash.
 - If you map a full-tunnel exit and it isn't connected yet, websites won't
   load by name. Unmap it, or stop the service, and they work again.
+- ".\rusty-ctl.exe restart" is the quick fix when the router seems stuck. It
+  unmaps any exit (the stop puts your DNS and routes back); map it again after.
 - ".\rusty-ctl.exe stop" (or "sc.exe stop RustySessionRouter") stops the
   service and puts your old DNS servers and routes back.
 - Logs: rusty-service.log and session-router.log in C:\Rusty.

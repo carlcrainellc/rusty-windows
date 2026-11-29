@@ -1,6 +1,7 @@
 //! Runs Session Router under supervision: start it, restart it with back-off if it
 //! crashes, stop after a crash loop, and always put routes and DNS back.
 
+pub mod access;
 pub mod config;
 pub mod policy;
 pub mod process;

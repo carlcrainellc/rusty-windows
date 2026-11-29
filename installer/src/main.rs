@@ -71,19 +71,89 @@ fn ensure_key(dir: &Path) -> io::Result<String> {
             .open(&path)?;
         f.write_all(format!("{}{}\n", hex(&seed), hex(&pk)).as_bytes())?;
         drop(f);
-        // Only admins and SYSTEM may read the key.
-        let _ = Command::new("icacls")
-            .arg(&path)
-            .args([
-                "/inheritance:r",
-                "/grant:r",
-                "*S-1-5-32-544:F",
-                "*S-1-5-18:F",
-            ])
-            .output();
         pk.to_vec()
     };
+    // Only admins and SYSTEM may read the key (also on updates, so an old install gets it too).
+    let _ = Command::new("icacls")
+        .arg(&path)
+        .args(key_acl_args())
+        .output();
     Ok(format!("{}.sesh", zbase32(&pub_key)))
+}
+
+/// icacls arguments for client.key: administrators and SYSTEM only.
+fn key_acl_args() -> [&'static str; 4] {
+    [
+        "/inheritance:r",
+        "/grant:r",
+        "*S-1-5-32-544:F",
+        "*S-1-5-18:F",
+    ]
+}
+
+/// The service runs as LocalSystem and everyday users may start and stop it (see
+/// rusty-service grant-user-control). That is only safe if they can't replace the program files,
+/// so the install folder is writable by SYSTEM and administrators only; everyone else reads and runs.
+/// SIDs, not names, so it works on any Windows language.
+fn lockdown_commands(dir: &Path, files: &[&str]) -> Vec<Vec<String>> {
+    let mut v = vec![vec![
+        dir.display().to_string(),
+        "/inheritance:r".to_string(),
+        "/grant:r".to_string(),
+        "*S-1-5-18:(OI)(CI)F".to_string(),
+        "*S-1-5-32-544:(OI)(CI)F".to_string(),
+        "*S-1-5-32-545:(OI)(CI)RX".to_string(),
+    ]];
+    // Files from an older install may carry their own ACEs; take them back to the folder's.
+    // Never client.key: it keeps its own admins-only ACL.
+    for f in files.iter().filter(|f| **f != "client.key") {
+        v.push(vec![
+            dir.join(f).display().to_string(),
+            "/reset".to_string(),
+            "/C".to_string(),
+            "/Q".to_string(),
+        ]);
+    }
+    v
+}
+
+fn lock_down_dir(dir: &Path) -> Result<(), String> {
+    let names: Vec<&str> = FILES.iter().map(|(n, _)| *n).chain(["my-client-address.txt"]).collect();
+    for (i, args) in lockdown_commands(dir, &names).iter().enumerate() {
+        let target = args[0].clone();
+        match Command::new("icacls").args(args).output() {
+            Ok(o) if o.status.success() => {}
+            // A file that isn't there yet (fresh install) can't be reset; that's fine.
+            Ok(_) if i > 0 && !Path::new(&target).exists() => {}
+            Ok(o) => {
+                return Err(format!(
+                    "couldn't restrict who can change {}: {}",
+                    dir.display(),
+                    String::from_utf8_lossy(&o.stdout).trim()
+                ))
+            }
+            Err(e) => return Err(format!("couldn't run icacls: {e}")),
+        }
+    }
+    Ok(())
+}
+
+/// Lets everyday users start, stop and query the one service (not change it). Runs the freshly
+/// unpacked rusty-service.exe, so updates from older installs get it too.
+fn grant_user_control(dir: &Path) -> Result<(), String> {
+    let o = Command::new(dir.join("rusty-service.exe"))
+        .arg("grant-user-control")
+        .current_dir(dir)
+        .output()
+        .map_err(|e| format!("couldn't run rusty-service.exe: {e}"))?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "couldn't allow everyday users to restart the router: {}",
+            String::from_utf8_lossy(&o.stderr).trim()
+        ))
+    }
 }
 
 fn sc(args: &[&str]) -> Option<String> {
@@ -248,6 +318,7 @@ fn run() -> Result<(), String> {
         }
     };
     std::fs::create_dir_all(&dir).map_err(|e| format!("can't create {}: {e}", dir.display()))?;
+    lock_down_dir(&dir).map_err(&rollback)?;
     for (name, data) in FILES {
         std::fs::write(dir.join(name), data).map_err(|e| {
             rollback(format!(
@@ -263,6 +334,7 @@ fn run() -> Result<(), String> {
         .map_err(|e| rollback(e.to_string()))?;
 
     if already {
+        grant_user_control(&dir)?;
         println!("Updated. Kept the existing client.key and service.");
         if was_running {
             println!(
@@ -305,4 +377,39 @@ fn main() {
         let _ = io::stdin().read_line(&mut String::new());
     }
     std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folder_is_writable_by_system_and_admins_only() {
+        let c = lockdown_commands(Path::new(r"C:\Rusty"), &["a.exe", "client.key", "b.txt"]);
+        let first = c[0].join(" ");
+        assert!(first.contains("/inheritance:r"), "{first}");
+        assert!(first.contains("*S-1-5-18:(OI)(CI)F") && first.contains("*S-1-5-32-544:(OI)(CI)F"));
+        // Users get read and execute, never write/modify/full.
+        assert!(first.contains("*S-1-5-32-545:(OI)(CI)RX"));
+        for bad in ["S-1-1-0", "S-1-5-11", "*S-1-5-4"] {
+            assert!(!first.contains(bad), "must not grant {bad}");
+        }
+        assert_eq!(first.matches(":(OI)(CI)F").count(), 2, "full control for exactly SYSTEM and administrators");
+        assert!(!first.contains("(M)") && !first.contains("(W)"));
+    }
+
+    #[test]
+    fn client_key_keeps_its_own_admins_only_acl() {
+        let c = lockdown_commands(Path::new(r"C:\Rusty"), &["a.exe", "client.key"]);
+        assert!(c.iter().all(|a| !a[0].ends_with("client.key")), "client.key must not be reset to the folder ACL");
+        assert!(c.iter().skip(1).all(|a| a.contains(&"/reset".to_string())));
+        let k = key_acl_args().join(" ");
+        assert!(k.contains("/inheritance:r") && k.contains("S-1-5-32-544:F") && k.contains("S-1-5-18:F"));
+        assert!(!k.contains("545"));
+    }
+
+    #[test]
+    fn zbase32_of_known_bytes() {
+        assert_eq!(zbase32(&[0xff]), "9h");
+    }
 }

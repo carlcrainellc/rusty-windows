@@ -1,5 +1,7 @@
 //! `rusty-ctl`: check on and steer a running Session Router from the command line.
 
+mod restart;
+
 use clap::{Parser, Subcommand};
 use rusty_rpc::{Client, MapExit, DEFAULT_ADDR};
 use std::process::ExitCode;
@@ -63,6 +65,9 @@ enum Cmd {
     },
     /// Stop the RustySessionRouter service (unmaps exits and puts the network back).
     Stop,
+    /// Stop and start the RustySessionRouter service, then wait until the router answers.
+    /// Exits are unmapped by the stop; map them again afterwards.
+    Restart,
 }
 
 fn main() -> ExitCode {
@@ -82,6 +87,9 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         stop_service()?;
         println!("RustySessionRouter stopped; network settings are back as they were");
         return Ok(());
+    }
+    if let Cmd::Restart = cli.cmd {
+        return restart_service(cli);
     }
     let mut c =
         Client::connect(&cli.rpc, Duration::from_secs(cli.timeout))?.with_auth(cli.auth.clone());
@@ -156,7 +164,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
             let full = *full || range.is_empty();
             println!("{}", c.swap_exits(old, new, full, range, token)?);
         }
-        Cmd::Stop => unreachable!("handled above"),
+        Cmd::Stop | Cmd::Restart => unreachable!("handled above"),
     }
     Ok(())
 }
@@ -165,34 +173,20 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
 /// halt over RPC would look like a crash to the service, which would start it again.
 #[cfg(windows)]
 fn stop_service() -> Result<(), Box<dyn std::error::Error>> {
-    use std::time::{Duration, Instant};
-    use windows_service::service::{ServiceAccess, ServiceState};
-    use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
-
-    let mgr = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
-        .map_err(|e| format!("can't open the service manager (run as administrator): {e}"))?;
-    let svc = mgr
-        .open_service(
-            "RustySessionRouter",
-            ServiceAccess::STOP | ServiceAccess::QUERY_STATUS,
-        )
-        .map_err(|e| {
-            format!(
-                "can't open the RustySessionRouter service (not installed, or not running as administrator): {e}"
-            )
-        })?;
-    if svc.query_status()?.current_state == ServiceState::Stopped {
+    use restart::{State, Svc};
+    let mut svc = scm::open()?;
+    if svc.state()? == State::Stopped {
         return Ok(());
     }
     if let Err(e) = svc.stop() {
         // Already stopping is fine; we wait for it below.
-        if svc.query_status()?.current_state != ServiceState::StopPending {
+        if svc.state()? != State::StopPending {
             return Err(format!("couldn't stop RustySessionRouter: {e}").into());
         }
     }
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while Instant::now() < deadline {
-        if svc.query_status()?.current_state == ServiceState::Stopped {
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while std::time::Instant::now() < deadline {
+        if svc.state()? == State::Stopped {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -203,6 +197,99 @@ fn stop_service() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(not(windows))]
 fn stop_service() -> Result<(), Box<dyn std::error::Error>> {
     Err("stop controls the Windows service; elsewhere, stop rusty-service with Ctrl-C".into())
+}
+
+/// Clean stop, start, and wait for the router to answer on its RPC. Works for an ordinary
+/// user once rusty-setup has run (it lets everyday users start/stop/query this one service).
+#[cfg(windows)]
+fn restart_service(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
+    let mut svc = scm::open()?;
+    let (rpc, auth) = (cli.rpc.clone(), cli.auth.clone());
+    let mut healthy = move || {
+        Client::connect(&rpc, Duration::from_secs(3))
+            .map(|c| c.with_auth(auth.clone()))
+            .and_then(|mut c| c.version())
+            .is_ok()
+    };
+    let limits = restart::Limits {
+        healthy: Duration::from_secs(cli.timeout.max(60)),
+        ..Default::default()
+    };
+    let rep = restart::restart(
+        &mut svc,
+        &mut healthy,
+        &limits,
+        &mut std::thread::sleep,
+        &mut std::time::Instant::now,
+    )?;
+    println!(
+        "RustySessionRouter restarted; the router answered after {:.1} s. Network settings were put back at the stop; map an exit again if you had one.",
+        rep.healthy_after.as_secs_f32()
+    );
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn restart_service(_cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
+    Err("restart controls the Windows service; elsewhere, restart rusty-service yourself".into())
+}
+
+#[cfg(windows)]
+mod scm {
+    use crate::restart::{denied_hint, State, Svc};
+    use windows_service::service::{Service, ServiceAccess, ServiceState};
+    use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
+
+    pub struct Handle(Service);
+
+    /// Only the three rights an everyday user is given: start, stop, query status.
+    pub fn open() -> Result<Handle, String> {
+        let mgr = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)
+            .map_err(|e| format!("can't open the service manager: {e}"))?;
+        let svc = mgr
+            .open_service(
+                "RustySessionRouter",
+                ServiceAccess::START | ServiceAccess::STOP | ServiceAccess::QUERY_STATUS,
+            )
+            .map_err(|e| nice(&e, "can't open the RustySessionRouter service"))?;
+        Ok(Handle(svc))
+    }
+
+    fn nice(e: &windows_service::Error, what: &str) -> String {
+        let os = match e {
+            windows_service::Error::Winapi(io) => io.raw_os_error(),
+            _ => None,
+        };
+        match denied_hint(os) {
+            Some(h) => format!("{what}: {h}"),
+            None => format!("{what}: {e}"),
+        }
+    }
+
+    impl Svc for Handle {
+        fn state(&mut self) -> Result<State, String> {
+            let st = self
+                .0
+                .query_status()
+                .map_err(|e| nice(&e, "can't query the service"))?
+                .current_state;
+            Ok(match st {
+                ServiceState::Stopped => State::Stopped,
+                ServiceState::StopPending => State::StopPending,
+                ServiceState::StartPending => State::StartPending,
+                ServiceState::Running => State::Running,
+                _ => State::Other,
+            })
+        }
+        fn stop(&mut self) -> Result<(), String> {
+            self.0.stop().map(|_| ()).map_err(|e| nice(&e, "stop"))
+        }
+        fn start(&mut self) -> Result<(), String> {
+            self.0
+                .start::<&str>(&[])
+                .map_err(|e| nice(&e, "start"))
+        }
+    }
 }
 
 /// Another VPN with its own default route fights with the exit's routes (and its own
@@ -331,6 +418,14 @@ mod tests {
             routes_line(Some(false), Some("no vpn interface")),
             "exit routes: down (no vpn interface)"
         );
+    }
+
+    #[test]
+    fn restart_is_a_command() {
+        let c = Cli::try_parse_from(["rusty-ctl", "restart"]).unwrap();
+        assert!(matches!(c.cmd, Cmd::Restart));
+        let c = Cli::try_parse_from(["rusty-ctl", "stop"]).unwrap();
+        assert!(matches!(c.cmd, Cmd::Stop));
     }
 
     #[test]
